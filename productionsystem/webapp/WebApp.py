@@ -92,10 +92,11 @@ class WebApp(Daemonize):
 
         app.include_router(HTMLPageServer(extra_jinja2_loader=self._extra_jinja2_loader).router())
         app.include_router(CVMFSDirectoryListing().router(), prefix='/cvmfs')
-        app.include_router(GitDirectoryListing(api_base_url=self._git_api_base_url,
-                                               schema=self._git_schema,
-                                               access_token=self._git_token).router(),
-                           prefix='/git')
+        git_directory_listing = GitDirectoryListing(api_base_url=self._git_api_base_url,
+                                                    schema=self._git_schema,
+                                                    access_token=self._git_token)
+        app.include_router(git_directory_listing.router(), prefix='/git')
+        app.include_router(git_directory_listing.project_router(), prefix='/gitlistings')
         app.include_router(GitTagListing(api_base_url=self._git_api_base_url,
                                          schema=self._git_schema,
                                          access_token=self._git_token).router(),

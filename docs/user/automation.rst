@@ -206,6 +206,8 @@ often used by extension-defined request forms:
      - Purpose
    * - ``/gittags/{owner}/{repo}``
      - List repository tags using the operator-configured provider.
+   * - ``/gitlistings/{owner}/{repo}``
+     - List a directory specified by ``path`` in the JSON body.
    * - ``/git/{owner}/{repo}``
      - List the root directory at a selected reference.
    * - ``/git/{owner}/{repo}/{path}``
@@ -213,18 +215,26 @@ often used by extension-defined request forms:
    * - ``/cvmfs/{path}``
      - List the corresponding path below the server's ``/cvmfs`` mount.
 
-Send a JSON object rather than a URL-encoded form. For example, a Git directory
-listing body can be:
+For GitLab tag listings and the ``/gitlistings`` endpoint, ``{repo}`` may
+include nested namespace segments, for example
+``/gitlistings/group/subgroup/project``. The legacy ``/git`` endpoints continue
+to interpret segments after the repository name as a directory path.
+
+Send a JSON object rather than a URL-encoded form. For example, a
+``/gitlistings`` directory listing body can be:
 
 .. code-block:: json
 
    {
+     "path": "background",
      "tag": "main",
      "regex": ".*",
      "type": "files",
      "sort": true
    }
 
+``path`` defaults to ``/`` when omitted. On the legacy ``/git`` endpoints,
+the directory path remains part of the URL instead of the JSON body.
 ``tag`` is the Git reference name; the built-in default is ``master``, not
 automatically the repository's default branch. ``type`` accepts ``files``,
 ``dirs``, or ``all``. Git directory regex defaults to ``.*``; CVMFS requires

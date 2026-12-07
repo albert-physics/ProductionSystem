@@ -11,6 +11,128 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
+@pytest.mark.parametrize(
+    ("project", "encoded_project"),
+    [
+        ("group/project", "group%2Fproject"),
+        ("luxzeplin/sim/production/macros_fastchain",
+         "luxzeplin%2Fsim%2Fproduction%2Fmacros_fastchain"),
+        ("group/a space/project+one", "group%2Fa%20space%2Fproject%2Bone"),
+    ],
+)
+def test_gitlab_tag_listing_accepts_nested_projects(monkeypatch, project, encoded_project):
+    """GitLab project paths are accepted and encoded as one API parameter."""
+    from productionsystem.apache_utils import get_verified_user
+    from productionsystem.webapp.services import GitSchema, GitTagListing
+
+    listing = GitTagListing(api_base_url="https://git.example/api/v4/",
+                            schema=GitSchema.GITLAB)
+    calls = []
+
+    def call_api(url):
+        calls.append(url)
+        return [{"name": "v1"}, {"name": "v2"}]
+
+    monkeypatch.setattr(listing, "_call_api", call_api)
+    app = FastAPI()
+    app.include_router(listing.router(), prefix="/gittags")
+    app.dependency_overrides[get_verified_user] = lambda: None
+    response = TestClient(app).post(f"/gittags/{project}", json={"sort-reversed": True})
+
+    assert response.status_code == 200
+    assert response.json() == ["v2", "v1"]
+    assert calls == [f"https://git.example/api/v4/projects/{encoded_project}/repository/tags"]
+
+
+def test_github_tag_listing_keeps_two_segment_route(monkeypatch):
+    """GitHub retains its existing two-segment tag route."""
+    from productionsystem.apache_utils import get_verified_user
+    from productionsystem.webapp.services import GitSchema, GitTagListing
+
+    listing = GitTagListing(schema=GitSchema.GITHUB)
+    monkeypatch.setattr(listing, "_call_api", lambda url: [{"ref": "refs/tags/v1"}])
+    app = FastAPI()
+    app.include_router(listing.router(), prefix="/gittags")
+    app.dependency_overrides[get_verified_user] = lambda: None
+    client = TestClient(app)
+
+    response = client.post("/gittags/owner/project", json={})
+    assert response.status_code == 200
+    assert response.json() == ["v1"]
+    assert client.post("/gittags/owner/group/project", json={}).status_code == 404
+
+
+def test_gitlab_directory_listing_supports_nested_projects_and_legacy_paths(monkeypatch):
+    """The new endpoint separates GitLab project and directory paths."""
+    from productionsystem.apache_utils import get_verified_user
+    from productionsystem.webapp.services import GitDirectoryListing, GitSchema
+
+    listing = GitDirectoryListing(api_base_url="https://git.example/api/v4/",
+                                  schema=GitSchema.GITLAB)
+    calls = []
+
+    def call_api(url, params):
+        calls.append((url, params))
+        return [{"name": "b.mac", "type": "blob"},
+                {"name": "a.mac", "type": "blob"},
+                {"name": "subdir", "type": "tree"}]
+
+    monkeypatch.setattr(listing, "_call_api", call_api)
+    app = FastAPI()
+    app.include_router(listing.router(), prefix="/git")
+    app.include_router(listing.project_router(), prefix="/gitlistings")
+    client = TestClient(app)
+    endpoint = "/gitlistings/luxzeplin/sim/production/macros_fastchain"
+
+    assert client.post(endpoint, json={}).status_code == 401
+    app.dependency_overrides[get_verified_user] = lambda: None
+    response = client.post(endpoint, json={"path": "background", "tag": "v1",
+                                           "type": "files", "sort": True})
+    assert response.status_code == 200
+    assert response.json() == ["a.mac", "b.mac"]
+    assert calls[-1] == (
+        "https://git.example/api/v4/projects/luxzeplin%2Fsim%2Fproduction%2Fmacros_fastchain/repository/tree",
+        {"ref": "v1", "path": "background"},
+    )
+
+    assert client.post(endpoint, json={}).status_code == 200
+    assert calls[-1][1] == {"ref": "master", "path": "/"}
+    call_count = len(calls)
+    assert client.post(endpoint, json={"path": None}).status_code == 400
+    assert len(calls) == call_count
+
+    response = client.post("/git/group/project/legacy/subdir", json={"tag": "v2"})
+    assert response.status_code == 200
+    assert calls[-1] == ("https://git.example/api/v4/projects/group%2Fproject/repository/tree",
+                         {"ref": "v2", "path": "legacy/subdir"})
+
+
+def test_github_project_listing_uses_body_path(monkeypatch):
+    """GitHub project listings retain the two-segment repository route."""
+    from productionsystem.apache_utils import get_verified_user
+    from productionsystem.webapp.services import GitDirectoryListing, GitSchema
+
+    listing = GitDirectoryListing(schema=GitSchema.GITHUB)
+    calls = []
+
+    def call_api(url, params):
+        calls.append((url, params))
+        return [{"name": "example.mac", "type": "file"}]
+
+    monkeypatch.setattr(listing, "_call_api", call_api)
+    app = FastAPI()
+    app.include_router(listing.project_router(), prefix="/gitlistings")
+    app.dependency_overrides[get_verified_user] = lambda: None
+    client = TestClient(app)
+
+    response = client.post("/gitlistings/owner/project", json={"path": "macros"})
+    assert response.status_code == 200
+    assert response.json() == ["example.mac"]
+    assert calls[0][0].replace("\\", "/").endswith("/owner/project/contents/macros")
+    assert calls[0][1] == {"ref": "master"}
+    assert client.post("/gitlistings/owner/group/project", json={}).status_code == 404
+
+
 def setup_database(url):
     """
     Point the session registry singleton at a fresh database.

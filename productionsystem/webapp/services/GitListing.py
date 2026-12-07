@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from enum import Enum
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException
@@ -163,11 +164,8 @@ class GitTagListing(GitListingBase):
             tags = (os.path.basename(x['ref']) for x in self._call_api(url))
 
         elif self._schema == GitSchema.GITLAB:
-            url = os.path.join(self._api_base_url,
-                               "projects",
-                               "{owner}%2F{repo}".format(owner=owner, repo=repo),  # %2F = /
-                               "repository",
-                               "tags")
+            project = quote(f"{owner}/{repo}", safe="")
+            url = f"{self._api_base_url.rstrip('/')}/projects/{project}/repository/tags"
             tags = (x['name'] for x in self._call_api(url))
         else:
             msg = "Schema %r doesn't match any enum value." % self._schema
@@ -189,7 +187,10 @@ class GitTagListing(GitListingBase):
             APIRouter: Router exposing the git tag listing endpoint.
         """
         router = APIRouter()
-        router.add_api_route("/{owner}/{repo}", self.post, methods=["POST"])
+        if self._schema == GitSchema.GITLAB:
+            router.add_api_route("/{owner}/{repo:path}", self.post, methods=["POST"])
+        else:
+            router.add_api_route("/{owner}/{repo}", self.post, methods=["POST"])
         return router
 
 
@@ -291,11 +292,8 @@ class GitDirectoryListing(GitListingBase):
 
         elif self._schema == GitSchema.GITLAB:
             params.update(path=path)
-            url = os.path.join(self._api_base_url,
-                               "projects",
-                               "{owner}%2F{repo}".format(owner=owner, repo=repo),  # %2F = /
-                               "repository",
-                               "tree")
+            project = quote(f"{owner}/{repo}", safe="")
+            url = f"{self._api_base_url.rstrip('/')}/projects/{project}/repository/tree"
             listing = self._call_api(url, params)
             dirs = (x['name'] for x in listing if x['type'] == "tree")
             files = (x['name'] for x in listing if x['type'] == "blob")
@@ -322,6 +320,19 @@ class GitDirectoryListing(GitListingBase):
             output.sort(reverse=sort_reversed, key=sort_type)
         return output
 
+    def post_project(self, owner: str, repo: str, user: VerifiedUser, data: dict = Body(...)):
+        """
+        List a project directory specified in the request body.
+
+        The path defaults to the repository root when omitted.
+        """
+        path = data.get("path", "/")
+        if not isinstance(path, str):
+            raise HTTPException(400,
+                                "Bad type: expected path to be of type str, "
+                                "got (%r, %s)" % (path, type(path)))
+        return self.post(owner, repo, user, path=path, data=data)
+
     def router(self) -> APIRouter:
         """
         Build the router for this service.
@@ -332,4 +343,13 @@ class GitDirectoryListing(GitListingBase):
         router = APIRouter()
         router.add_api_route("/{owner}/{repo}", self.post, methods=["POST"])
         router.add_api_route("/{owner}/{repo}/{path:path}", self.post, methods=["POST"])
+        return router
+
+    def project_router(self) -> APIRouter:
+        """Build the directory router with the path in the request body."""
+        router = APIRouter()
+        if self._schema == GitSchema.GITLAB:
+            router.add_api_route("/{owner}/{repo:path}", self.post_project, methods=["POST"])
+        else:
+            router.add_api_route("/{owner}/{repo}", self.post_project, methods=["POST"])
         return router
