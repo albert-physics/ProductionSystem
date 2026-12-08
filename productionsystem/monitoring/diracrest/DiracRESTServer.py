@@ -20,6 +20,7 @@ try:
     from DIRAC.Core.DISET.RPCClient import RPCClient  # type: ignore[import-not-found]
     from DIRAC.Interfaces.API.Dirac import Dirac  # type: ignore[import-not-found]
     from DIRAC.Interfaces.API.Job import Job  # type: ignore[import-not-found]
+    from DIRAC.WorkloadManagementSystem.Client.JobMonitoringClient import JobMonitoringClient  # type: ignore[import-not-found]
 except (ModuleNotFoundError, ImportError) as err:
     logger.error("Failed to import DIRAC modules: %s", err)
     raise ImportError("Failed to import DIRAC modules") from err
@@ -192,9 +193,15 @@ def create_app():
             request (JobIds): Identifiers of jobs whose parameters are requested.
 
         Returns:
-            dict: DIRAC getJobParameters response.
+            dict: DIRAC getJobParameters response, keyed by job ID.
         """
-        return Dirac().getJobParameters(request.job_ids)
+        # Dirac().getJobParameters takes a single job ID; the JobMonitoring service takes a list.
+        result = JobMonitoringClient().getJobParameters(request.job_ids)
+        if result["OK"]:
+            for parameters in result["Value"].values():
+                # As Dirac().getJobParameters does: the job's stdout can be large.
+                parameters.pop("StandardOutput", None)
+        return result
 
     @app.post("/jobs/attributes")
     @_exception_handling
@@ -206,9 +213,10 @@ def create_app():
             request (JobIds): Identifiers of jobs whose attributes are requested.
 
         Returns:
-            dict: DIRAC getJobAttributes response.
+            dict: DIRAC job attributes, keyed by job ID.
         """
-        return Dirac().getJobAttributes(request.job_ids)
+        # Dirac().getJobAttributes takes a single job ID; getJobsSummary returns every attribute for a list.
+        return JobMonitoringClient().getJobsSummary(request.job_ids)
 
     @app.post("/jobs/reschedule")
     @_exception_handling
