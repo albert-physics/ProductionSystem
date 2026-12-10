@@ -14,7 +14,7 @@ from typing import overload
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from sqlalchemy import TEXT, TIMESTAMP, Enum, ForeignKey, Integer, event, inspect, select
 from sqlalchemy.exc import MultipleResultsFound, NoResultFound
-from sqlalchemy.orm import Mapped, joinedload, mapped_column, relationship
+from sqlalchemy.orm import Mapped, joinedload, mapped_column, relationship, selectinload
 
 from productionsystem.utils import timestamp
 from ..enums import LocalStatus
@@ -307,7 +307,8 @@ class Requests(SQLTableBase):
     def get(cls,
             *,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve all requests with optional eager-loaded relationships.
 
@@ -326,7 +327,8 @@ class Requests(SQLTableBase):
     def get(cls,
             *,
             request_id: list[int],
-            load_user: bool = False, load_parametricjobs: bool = False) -> list[Requests]:
+            load_user: bool = False, load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve requests whose identifiers occur in a list.
 
@@ -347,7 +349,8 @@ class Requests(SQLTableBase):
             *,
             request_id: int,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> Requests:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> Requests:
         """
         Retrieve one request by identifier.
 
@@ -372,7 +375,8 @@ class Requests(SQLTableBase):
             *,
             user_id: int,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve requests belonging to one user.
 
@@ -393,7 +397,8 @@ class Requests(SQLTableBase):
             *,
             user_id: None,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve requests without applying a requester filter.
 
@@ -414,7 +419,8 @@ class Requests(SQLTableBase):
             *,
             status: list[str],
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve requests in selected lifecycle states.
 
@@ -435,7 +441,8 @@ class Requests(SQLTableBase):
             *,
             status: list[LocalStatus],
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve requests in selected lifecycle states.
 
@@ -457,7 +464,8 @@ class Requests(SQLTableBase):
             request_id: int,
             user_id: int,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> Requests:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> Requests:
         """
         Retrieve one request constrained to a specific requester.
 
@@ -484,7 +492,8 @@ class Requests(SQLTableBase):
             request_id: int,
             user_id: None,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> Requests:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> Requests:
         """
         Retrieve one request without applying a requester filter.
 
@@ -511,7 +520,8 @@ class Requests(SQLTableBase):
             user_id: int,
             status: list[str],
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> list[Requests]:
         """
         Retrieve a user's requests in selected lifecycle states.
 
@@ -534,7 +544,8 @@ class Requests(SQLTableBase):
             user_id: int | None = None,
             status: list[str] | list[LocalStatus] | None = None,
             load_user: bool = False,
-            load_parametricjobs: bool = False) -> Requests | list[Requests]:
+            load_parametricjobs: bool = False,
+            load_diracjobs: bool = True) -> Requests | list[Requests]:
         """
         Get requests from the database.
 
@@ -546,6 +557,8 @@ class Requests(SQLTableBase):
             status (list[str] | list[LocalStatus] | None): status values to filter by. Defaults to None.
             load_user (bool): whether to load the user information. Defaults to False.
             load_parametricjobs (bool): whether to load the parametric jobs. Defaults to False.
+            load_diracjobs (bool): with load_parametricjobs, whether to load each one's DIRAC jobs too.
+                Defaults to True; the web API turns it off, as it never shows them and they are most of the rows.
 
         Raises:
             TypeError: if the provided arguments are of incorrect type.
@@ -580,9 +593,12 @@ class Requests(SQLTableBase):
             stmt = select(cls)
             if load_user:
                 stmt = stmt.options(joinedload(cls.requester, innerjoin=True))
-            if load_parametricjobs:
+            if load_parametricjobs and load_diracjobs:
                 stmt = stmt.options(joinedload(cls.parametric_jobs.of_type(ParametricJobs))
                                     .joinedload(ParametricJobs.dirac_jobs))
+            elif load_parametricjobs:
+                # Joining DIRAC jobs repeats every subjob row (log included) once per DIRAC job.
+                stmt = stmt.options(selectinload(cls.parametric_jobs.of_type(ParametricJobs)))
             if user_id is not None:
                 stmt = stmt.where(cls.requester_id == user_id)
             if status is not None:

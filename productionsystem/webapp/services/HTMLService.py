@@ -207,7 +207,8 @@ class HTMLPageServer(object):
         selected_request = Request.model_validate(Requests.get(request_id=id,
                                                                user_id=None if requester.admin else requester.id,
                                                                load_user=True,
-                                                               load_parametricjobs=True))
+                                                               load_parametricjobs=True,
+                                                               load_diracjobs=False))
         return HTMLResponse(self._render('requestinfo_template.html', request=selected_request))
 
     def log(self, id: int, requester: VerifiedUser):
@@ -224,7 +225,8 @@ class HTMLPageServer(object):
         selected_request = Request.model_validate(Requests.get(request_id=id,
                                                                user_id=None if requester.admin else requester.id,
                                                                load_user=True,
-                                                               load_parametricjobs=True))
+                                                               load_parametricjobs=True,
+                                                               load_diracjobs=False))
         # could remove the HTMLResponse as the response_class is already specified in the router
         return HTMLResponse(self._render('log_template.html', request=selected_request))
 

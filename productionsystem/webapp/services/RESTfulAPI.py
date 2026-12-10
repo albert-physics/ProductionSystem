@@ -353,7 +353,9 @@ class RequestsAPI:
             list[Requests]: Requests visible to the user with requester and parametric jobs loaded.
         """
         self.logger.debug("In GET: reqid = None")
-        return Requests.get(user_id=None if user.admin else user.id, load_user=True, load_parametricjobs=True)
+        # No DIRAC jobs: the response doesn't include them, and joining them repeats each subjob row once per job.
+        return Requests.get(user_id=None if user.admin else user.id, load_user=True, load_parametricjobs=True,
+                            load_diracjobs=False)
 
     def get(self, request_id: int, user: VerifiedUser) -> Requests:
         """
@@ -372,7 +374,8 @@ class RequestsAPI:
             return Requests.get(request_id=request_id,
                                 user_id=None if user.admin else user.id,
                                 load_user=True,
-                                load_parametricjobs=True)
+                                load_parametricjobs=True,
+                                load_diracjobs=False)
 
     def delete(self, request_id: int, user: AdminUser):
         """
